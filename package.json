@@ -1,0 +1,14 @@
+{
+  "name": "mqtt-subscriber",
+  "version": "1.0.0",
+  "description": "MQTT数据接收端测试工具",
+  "scripts": {
+    "test": "node test-publisher.js",
+    "server": "cd Server && npm start"
+  },
+  "dependencies": {
+    "mqtt": "^5.3.0"
+  }
+}
+
+
