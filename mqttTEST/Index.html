@@ -124,9 +124,6 @@
         setTimeout(checkChartJsLoaded, 1000);
     </script>
     
-    <!-- 引入地图库（可选，用于显示位置） -->
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 </head>
 <body>
     <!-- 导航栏 -->
@@ -207,7 +204,6 @@
                                 <span class="topic-tag" onclick="addTopic('sensor/temperature')">温度</span>
                                 <span class="topic-tag" onclick="addTopic('sensor/humidity')">湿度</span>
                                 <span class="topic-tag" onclick="addTopic('sensor/pressure')">气压</span>
-                                <span class="topic-tag" onclick="addTopic('sensor/location')">位置</span>
                                 <!-- 移除通配符订阅，避免收到大量数据导致卡死 -->
                                 <!-- <span class="topic-tag" onclick="addTopic('sensor/#')">所有</span> -->
                             </div>
@@ -306,61 +302,41 @@
             </div>
 
             <!-- 数据表格和地图 -->
-            <div class="row">
-                <!-- 数据表格 -->
-                <div class="col-6">
-                    <div class="card">
-                        <div class="card-header">
-                            <i class="fas fa-table"></i>
-                            <span>数据记录</span>
-                            <div class="table-controls">
-                                <input type="text" id="table-search" placeholder="搜索..." onkeyup="filterTable()">
-                                <select id="table-filter" onchange="filterTable()">
-                                    <option value="all">全部主题</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div class="card-body">
-                            <div class="table-container">
-                                <table id="data-table">
-                                    <thead>
-                                        <tr>
-                                            <th>时间</th>
-                                            <th>主题</th>
-                                            <th>数值</th>
-                                            <th>操作</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody id="table-body">
-                                        <!-- 数据行将动态添加 -->
-                                    </tbody>
-                                </table>
-                            </div>
-                            <div class="table-footer">
-                                <div class="pagination">
-                                    <button onclick="prevPage()"><i class="fas fa-chevron-left"></i></button>
-                                    <span id="page-info">第1页/共1页</span>
-                                    <button onclick="nextPage()"><i class="fas fa-chevron-right"></i></button>
-                                </div>
-                            </div>
-                        </div>
+            <!-- 数据表格 -->
+            <div class="card full-width">
+                <div class="card-header">
+                    <i class="fas fa-table"></i>
+                    <span>数据记录</span>
+                    <div class="table-controls">
+                        <input type="text" id="table-search" placeholder="搜索..." onkeyup="filterTable()">
+                        <select id="table-filter" onchange="filterTable()">
+                            <option value="all">全部主题</option>
+                        </select>
                     </div>
                 </div>
-
-                <!-- 位置显示（如果接收位置数据） -->
-                <div class="col-6">
-                    <div class="card">
-                        <div class="card-header">
-                            <i class="fas fa-map-marker-alt"></i>
-                            <span>传感器位置</span>
-                        </div>
-                        <div class="card-body">
-                            <div id="map-container">
-                                <div id="map" style="height: 300px; border-radius: 8px;"></div>
-                                <div class="map-info" id="map-info">
-                                    等待位置数据...
-                                </div>
-                            </div>
+                <div class="card-body">
+                    <div class="table-container">
+                        <table id="data-table">
+                            <thead>
+                                <tr>
+                                    <th>时间</th>
+                                    <th>主题</th>
+                                    <th>传感器ID</th>
+                                    <th>序列号</th>
+                                    <th>数值</th>
+                                    <th>操作</th>
+                                </tr>
+                            </thead>
+                            <tbody id="table-body">
+                                <!-- 数据行将动态添加 -->
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="table-footer">
+                        <div class="pagination">
+                            <button onclick="prevPage()"><i class="fas fa-chevron-left"></i></button>
+                            <span id="page-info">第1页/共1页</span>
+                            <button onclick="nextPage()"><i class="fas fa-chevron-right"></i></button>
                         </div>
                     </div>
                 </div>

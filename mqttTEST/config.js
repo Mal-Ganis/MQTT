@@ -23,24 +23,21 @@ const MQTT_CONFIG = {
     DEFAULT_TOPICS: [
         'sensor/temperature',
         'sensor/humidity', 
-        'sensor/pressure',
-        'sensor/location'
+        'sensor/pressure'
     ],
     
     // 主题颜色映射（用于图表）
     TOPIC_COLORS: {
         'sensor/temperature': '#FF6384', // 红色
         'sensor/humidity': '#36A2EB',    // 蓝色
-        'sensor/pressure': '#FFCE56',    // 黄色
-        'sensor/location': '#4BC0C0'     // 青色
+        'sensor/pressure': '#FFCE56'     // 黄色
     },
     
     // 数据单位
     UNITS: {
         'sensor/temperature': '℃',
         'sensor/humidity': '% RH',
-        'sensor/pressure': 'hPa',
-        'sensor/location': '坐标'
+        'sensor/pressure': 'hPa'
     }
 };
 

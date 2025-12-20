@@ -2,8 +2,6 @@
 let mqttClient = null;
 let receivedData = [];
 let chart = null;
-let map = null;
-let markers = {};
 let isLogPaused = false;
 let currentPage = 1;
 const pageSize = 10;
@@ -33,7 +31,6 @@ function initializeSystem() {
     updateTime();
     generateClientId();
     loadStoredData();
-    initializeMap();
     setInterval(updateTime, 1000);
     setInterval(autoSaveData, STORAGE_CONFIG.AUTO_SAVE_INTERVAL);
     
@@ -261,7 +258,68 @@ function processIncomingMessage(topic, message) {
         
         // 尝试解析JSON
         try {
-            dataValue = JSON.parse(messageStr);
+            const parsedData = JSON.parse(messageStr);
+            
+            // 检查是否是预测数据格式（send.json格式）- 包含forecasts数组
+            if (typeof parsedData === 'object' && parsedData !== null && 
+                parsedData.forecasts && Array.isArray(parsedData.forecasts)) {
+                // 这是预测数据格式，展开forecasts数组为多个数据项
+                const batchId = parsedData.batch_id || '';
+                const generatedAt = parsedData.generated_at || new Date().toISOString();
+                const sensorId = parsedData.sensor_id || 1;
+                const serialNumber = parsedData.serial_number || '';
+                const sensorType = parsedData.sensor_type || 'Temperature';
+                const modelInfo = parsedData.model_info || {};
+                
+                // 为每个预测项创建数据项
+                parsedData.forecasts.forEach((forecast, index) => {
+                    let forecastTimestamp;
+                    try {
+                        forecastTimestamp = new Date(forecast.timestamp);
+                    } catch {
+                        forecastTimestamp = new Date();
+                    }
+                    
+                    const forecastItem = {
+                        id: Date.now() + Math.random() + index,
+                        timestamp: forecastTimestamp.toLocaleTimeString('zh-CN', { hour12: false }),
+                        fullTimestamp: forecastTimestamp,
+                        topic: topic,
+                        value: {
+                            value: forecast.value,
+                            lower_bound: forecast.lower_bound,
+                            upper_bound: forecast.upper_bound,
+                            batch_id: batchId,
+                            generated_at: generatedAt,
+                            model_info: modelInfo
+                        },
+                        rawValue: forecast.value,
+                        sensor_id: sensorId,
+                        serial_number: serialNumber,
+                        sensor_type: sensorType,
+                        unit: MQTT_CONFIG.UNITS[topic] || '',
+                        isForecast: true
+                    };
+                    
+                    // 添加到数据数组
+                    receivedData.unshift(forecastItem);
+                    
+                    // 检查数据限制
+                    if (receivedData.length > STORAGE_CONFIG.MAX_LOCAL_STORAGE_ITEMS) {
+                        receivedData.pop();
+                    }
+                    
+                    // 更新界面
+                    updateSensorCard(forecastItem);
+                    updateDataTable(forecastItem);
+                });
+                
+                logSystem(`收到预测数据批次 [${topic}]: ${parsedData.forecasts.length}条预测`, 'success');
+                return; // 处理完成，直接返回
+            }
+            
+            // 不是预测格式，继续原有处理逻辑
+            dataValue = parsedData;
             
             // 如果解析出来是对象，尝试提取数值
             if (typeof dataValue === 'object' && dataValue !== null) {
@@ -318,6 +376,7 @@ function processIncomingMessage(topic, message) {
             }
         }
         
+        // 构建数据项
         const dataItem = {
             id: Date.now() + Math.random(),
             timestamp: timestamp,
@@ -326,6 +385,32 @@ function processIncomingMessage(topic, message) {
             value: dataValue,
             unit: MQTT_CONFIG.UNITS[topic] || ''
         };
+        
+        // 检查是否是标准传感器数据格式（temperature.json格式）
+        if (typeof dataValue === 'object' && dataValue !== null && 
+            dataValue.sensor_id !== undefined && 
+            dataValue.sensor_type !== undefined && 
+            dataValue.value !== undefined) {
+            // 标准格式，保留完整对象
+            dataItem.sensor_id = dataValue.sensor_id;
+            dataItem.serial_number = dataValue.serial_number || '';
+            dataItem.sensor_type = dataValue.sensor_type || '';
+            dataItem.rawValue = dataValue.value;
+            
+            // 使用消息中的timestamp，如果存在
+            if (dataValue.timestamp) {
+                try {
+                    dataItem.fullTimestamp = new Date(dataValue.timestamp);
+                    dataItem.timestamp = dataItem.fullTimestamp.toLocaleTimeString('zh-CN', { hour12: false });
+                } catch (e) {
+                    // 如果时间戳解析失败，使用当前时间
+                }
+            }
+        } else {
+            // 非标准格式，rawValue就是value
+            dataItem.rawValue = typeof dataValue === 'number' ? dataValue : 
+                               (typeof dataValue === 'object' ? (dataValue.value || dataValue) : dataValue);
+        }
         
         // 添加到数据数组
         receivedData.unshift(dataItem);
@@ -338,12 +423,17 @@ function processIncomingMessage(topic, message) {
         // 立即更新卡片和表格（这些更新很快）
         updateSensorCard(dataItem);
         updateDataTable(dataItem);
-        updateMap(dataItem);
         
         // 日志记录（限制频率）
         if (Math.random() < 0.1) { // 只记录10%的消息，避免日志过多
-            const displayValue = typeof dataValue === 'object' ? JSON.stringify(dataValue) : dataValue;
-            logSystem(`收到消息 [${topic}]: ${displayValue}`, 'info');
+            if (dataItem.isForecast) {
+                logSystem(`收到预测 [${topic}]: ${dataItem.rawValue} (范围: ${dataItem.value.lower_bound}-${dataItem.value.upper_bound})`, 'info');
+            } else if (dataItem.sensor_id !== undefined) {
+                logSystem(`收到消息 [${topic}] 传感器${dataItem.sensor_id}: ${dataItem.rawValue}`, 'info');
+            } else {
+                const displayValue = typeof dataValue === 'object' ? JSON.stringify(dataValue) : dataValue;
+                logSystem(`收到消息 [${topic}]: ${displayValue}`, 'info');
+            }
         }
         
     } catch (error) {
@@ -592,8 +682,7 @@ function getSensorIcon(topic) {
     const icons = {
         'temperature': 'fas fa-thermometer-half',
         'humidity': 'fas fa-tint',
-        'pressure': 'fas fa-tachometer-alt',
-        'location': 'fas fa-map-marker-alt'
+        'pressure': 'fas fa-tachometer-alt'
     };
     
     const key = topic.split('/').pop();
@@ -605,8 +694,7 @@ function getSensorName(topicKey) {
     const names = {
         'temperature': '温度',
         'humidity': '湿度', 
-        'pressure': '气压',
-        'location': '位置'
+        'pressure': '气压'
     };
     
     return names[topicKey] || topicKey;
@@ -614,6 +702,14 @@ function getSensorName(topicKey) {
 
 // 格式化数值
 function formatValue(value) {
+    // 如果是标准传感器数据格式对象，提取value字段
+    if (typeof value === 'object' && value !== null && value.value !== undefined) {
+        const numValue = typeof value.value === 'number' ? value.value : parseFloat(value.value);
+        if (!isNaN(numValue) && isFinite(numValue)) {
+            return numValue.toFixed(2);
+        }
+    }
+    
     if (typeof value === 'number') {
         return value.toFixed(2);
     } else if (typeof value === 'object' && value !== null) {
@@ -624,6 +720,13 @@ function formatValue(value) {
                 return firstVal.toFixed(2);
             }
         } else if (!Array.isArray(value)) {
+            // 优先查找value字段
+            if (value.value !== undefined) {
+                const numValue = typeof value.value === 'number' ? value.value : parseFloat(value.value);
+                if (!isNaN(numValue) && isFinite(numValue)) {
+                    return numValue.toFixed(2);
+                }
+            }
             // 尝试找到第一个数值属性
             const keys = Object.keys(value);
             for (const key of keys) {
@@ -664,15 +767,44 @@ function updateDataTable(dataItem) {
     const icon = getSensorIcon(dataItem.topic);
     const color = MQTT_CONFIG.TOPIC_COLORS[dataItem.topic] || '#3498db';
     
-    row.innerHTML = `
+    // 获取显示值（优先使用rawValue）
+    const displayValue = dataItem.rawValue !== undefined ? dataItem.rawValue : dataItem.value;
+    const formattedValue = formatValue(displayValue);
+    
+    // 如果是预测数据，显示范围
+    let valueDisplay = `${formattedValue} ${dataItem.unit}`;
+    if (dataItem.isForecast && dataItem.value && 
+        dataItem.value.lower_bound !== undefined && 
+        dataItem.value.upper_bound !== undefined) {
+        valueDisplay = `${formattedValue} ${dataItem.unit} <span style="color: #7f8c8d; font-size: 0.9em;">(${dataItem.value.lower_bound.toFixed(1)}-${dataItem.value.upper_bound.toFixed(1)})</span>`;
+    }
+    
+    // 构建表格行HTML
+    let rowHTML = `
         <td>${dataItem.timestamp}</td>
         <td>
             <div class="topic-badge" style="background: ${color}20; color: ${color};">
                 <i class="${icon}"></i>
-                <span>${topicName}</span>
+                <span>${topicName}${dataItem.isForecast ? ' 📊' : ''}</span>
             </div>
         </td>
-        <td>${formatValue(dataItem.value)} ${dataItem.unit}</td>
+    `;
+    
+    // 如果有传感器ID，添加传感器信息列
+    if (dataItem.sensor_id !== undefined) {
+        rowHTML += `
+            <td>传感器 #${dataItem.sensor_id}</td>
+            <td>${dataItem.serial_number || '-'}</td>
+        `;
+    } else {
+        rowHTML += `
+            <td>-</td>
+            <td>-</td>
+        `;
+    }
+    
+    rowHTML += `
+        <td>${valueDisplay}</td>
         <td>
             <button class="btn btn-sm btn-outline" onclick="viewDetails('${dataItem.id}')">
                 <i class="fas fa-eye"></i>
@@ -683,6 +815,7 @@ function updateDataTable(dataItem) {
         </td>
     `;
     
+    row.innerHTML = rowHTML;
     tableBody.prepend(row);
     
     // 更新表格过滤器选项
@@ -732,31 +865,61 @@ function updateChart() {
         return;
     }
     
+    // 按时间戳排序所有数据（从旧到新）
+    const sortedData = [...filteredData].sort((a, b) => {
+        const timeA = new Date(a.fullTimestamp).getTime();
+        const timeB = new Date(b.fullTimestamp).getTime();
+        return timeA - timeB;
+    });
+    
+    // 获取所有唯一的时间戳作为labels（按时间顺序）
+    const uniqueTimestamps = [...new Set(sortedData.map(item => item.timestamp))];
+    const labels = uniqueTimestamps;
+    
+    // 创建一个时间戳到数据的映射（每个时间戳可能对应多个主题的数据）
+    const timestampToData = new Map();
+    sortedData.forEach(item => {
+        const key = item.timestamp;
+        if (!timestampToData.has(key)) {
+            timestampToData.set(key, new Map());
+        }
+        timestampToData.get(key).set(item.topic, item);
+    });
+    
     // 按主题分组数据
     const topics = [...new Set(filteredData.map(item => item.topic))];
-    const labels = filteredData.map(item => item.timestamp).reverse();
     
     const datasets = topics.map(topic => {
-        const topicData = filteredData.filter(item => item.topic === topic);
-        const values = topicData.map(item => {
-            // 提取数值，支持多种格式
-            let numValue = 0;
+        // 为每个时间戳创建对应的数据点
+        const values = uniqueTimestamps.map(timestamp => {
+            const dataAtTime = timestampToData.get(timestamp);
+            if (!dataAtTime || !dataAtTime.has(topic)) {
+                return null; // 该时间点没有该主题的数据
+            }
             
-            if (typeof item.value === 'number') {
-                numValue = item.value;
-            } else if (typeof item.value === 'string') {
-                numValue = parseFloat(item.value);
+            const item = dataAtTime.get(topic);
+            // 提取数值，优先使用rawValue
+            let numValue = 0;
+            const valueToUse = item.rawValue !== undefined ? item.rawValue : item.value;
+            
+            if (typeof valueToUse === 'number') {
+                numValue = valueToUse;
+            } else if (typeof valueToUse === 'string') {
+                numValue = parseFloat(valueToUse);
                 if (isNaN(numValue)) numValue = 0;
-            } else if (typeof item.value === 'object' && item.value !== null) {
-                // 从对象中提取数值
-                if (Array.isArray(item.value) && item.value.length > 0) {
-                    const firstVal = item.value[0];
+            } else if (typeof valueToUse === 'object' && valueToUse !== null) {
+                // 如果是标准传感器数据格式，提取value字段
+                if (valueToUse.value !== undefined) {
+                    numValue = typeof valueToUse.value === 'number' ? 
+                              valueToUse.value : parseFloat(valueToUse.value) || 0;
+                } else if (Array.isArray(valueToUse) && valueToUse.length > 0) {
+                    const firstVal = valueToUse[0];
                     numValue = typeof firstVal === 'number' ? firstVal : parseFloat(firstVal) || 0;
-                } else if (!Array.isArray(item.value)) {
+                } else if (!Array.isArray(valueToUse)) {
                     // 尝试找到第一个数值属性
-                    const keys = Object.keys(item.value);
+                    const keys = Object.keys(valueToUse);
                     for (const key of keys) {
-                        const val = item.value[key];
+                        const val = valueToUse[key];
                         if (typeof val === 'number') {
                             numValue = val;
                             break;
@@ -772,7 +935,7 @@ function updateChart() {
             }
             
             return numValue;
-        }).reverse();
+        });
         
         return {
             label: topic.split('/').pop(),
@@ -782,12 +945,15 @@ function updateChart() {
                 MQTT_CONFIG.TOPIC_COLORS[topic] + '20' : 'rgba(52, 152, 219, 0.2)',
             borderWidth: 2,
             fill: chartType === 'line',
-            tension: 0.4
+            tension: 0.4,
+            spanGaps: false  // 不连接缺失的数据点（null值）
         };
     });
     
-    // 确保有数据才创建/更新图表
-    if (datasets.length === 0 || datasets.every(ds => ds.data.length === 0)) {
+    // 确保有数据才创建/更新图表（检查是否有非null值）
+    if (datasets.length === 0 || datasets.every(ds => {
+        return ds.data.length === 0 || ds.data.every(v => v === null || v === undefined);
+    })) {
         if (chart) {
             chart.data.labels = [];
             chart.data.datasets = [];
@@ -866,109 +1032,6 @@ function updateChartRange() {
     updateChart();
 }
 
-// 初始化地图
-function initializeMap() {
-    // 检查Leaflet是否已加载
-    if (typeof L === 'undefined') {
-        console.warn('Leaflet 未加载，跳过地图初始化');
-        const mapInfo = document.getElementById('map-info');
-        if (mapInfo) {
-            mapInfo.textContent = '地图库未加载，请检查网络连接';
-        }
-        return;
-    }
-    
-    const mapElement = document.getElementById('map');
-    if (!mapElement) {
-        console.warn('地图容器不存在');
-        return;
-    }
-    
-    try {
-        map = L.map('map').setView([39.9042, 116.4074], 13); // 默认北京
-        
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-            attribution: '© OpenStreetMap contributors',
-            maxZoom: 18
-        }).addTo(map);
-        
-        const mapInfo = document.getElementById('map-info');
-        if (mapInfo) {
-            mapInfo.textContent = '地图已就绪，等待位置数据...';
-        }
-    } catch (error) {
-        console.error('地图初始化失败:', error);
-        const mapInfo = document.getElementById('map-info');
-        if (mapInfo) {
-            mapInfo.textContent = '地图初始化失败: ' + error.message;
-        }
-    }
-}
-
-// 更新地图显示
-function updateMap(dataItem) {
-    // 检查地图是否已初始化
-    if (!map || typeof L === 'undefined') {
-        return;
-    }
-    
-    // 检查是否是位置主题（支持多种格式）
-    const isLocationTopic = dataItem.topic.includes('location') || 
-                           dataItem.topic === 'sensor/location';
-    
-    if (isLocationTopic) {
-        let location = null;
-        
-        // 处理不同格式的位置数据
-        if (typeof dataItem.value === 'object' && dataItem.value !== null) {
-            location = dataItem.value;
-        } else if (typeof dataItem.value === 'string') {
-            try {
-                location = JSON.parse(dataItem.value);
-            } catch (e) {
-                // 如果不是JSON，尝试解析其他格式
-                console.warn('无法解析位置数据:', dataItem.value);
-                return;
-            }
-        }
-        
-        if (location && (location.lat !== undefined && location.lng !== undefined)) {
-            const lat = parseFloat(location.lat);
-            const lng = parseFloat(location.lng);
-            
-            if (!isNaN(lat) && !isNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
-                const markerId = location.sensorId || 'default';
-                
-                try {
-                    if (markers[markerId]) {
-                        markers[markerId].setLatLng([lat, lng]);
-                        markers[markerId].setPopupContent(`<b>传感器 ${markerId}</b><br>时间: ${dataItem.timestamp}`);
-                    } else {
-                        markers[markerId] = L.marker([lat, lng])
-                            .addTo(map)
-                            .bindPopup(`<b>传感器 ${markerId}</b><br>时间: ${dataItem.timestamp}`)
-                            .openPopup();
-                    }
-                    
-                    map.setView([lat, lng], 13);
-                    
-                    const mapInfo = document.getElementById('map-info');
-                    if (mapInfo) {
-                        mapInfo.innerHTML = `
-                            <strong>当前位置:</strong><br>
-                            纬度: ${lat.toFixed(6)}<br>
-                            经度: ${lng.toFixed(6)}<br>
-                            时间: ${dataItem.timestamp}
-                        `;
-                    }
-                } catch (error) {
-                    console.error('更新地图标记失败:', error);
-                }
-            }
-        }
-    }
-}
-
 // 导出数据
 function exportData(format) {
     if (receivedData.length === 0) {
@@ -1035,10 +1098,6 @@ function clearLocalData() {
             chart.destroy();
             chart = null;
         }
-        
-        // 清除地图标记
-        Object.values(markers).forEach(marker => marker.remove());
-        markers = {};
         
         logSystem('已清空所有本地数据', 'warning');
         showAlert('已清空所有本地数据', 'warning');
@@ -1197,14 +1256,43 @@ function renderTablePage() {
 function viewDetails(id) {
     const dataItem = receivedData.find(item => item.id === id);
     if (dataItem) {
-        const detailText = `
+        let detailText = `
 时间: ${dataItem.timestamp}
 主题: ${dataItem.topic}
-数值: ${JSON.stringify(dataItem.value, null, 2)}
-单位: ${dataItem.unit}
+数值: ${formatValue(dataItem.rawValue !== undefined ? dataItem.rawValue : dataItem.value)} ${dataItem.unit}
         `;
         
-        showAlert(detailText, 'info', 10000);
+        // 如果是预测数据，显示预测范围
+        if (dataItem.isForecast && dataItem.value) {
+            detailText += `
+预测范围: ${dataItem.value.lower_bound.toFixed(1)} - ${dataItem.value.upper_bound.toFixed(1)} ${dataItem.unit}
+批次ID: ${dataItem.value.batch_id || '-'}
+生成时间: ${dataItem.value.generated_at || '-'}
+            `;
+            if (dataItem.value.model_info) {
+                detailText += `
+模型信息:
+  模型名称: ${dataItem.value.model_info.model_name || '-'}
+  预测范围: ${dataItem.value.model_info.forecast_horizon_hours || '-'}小时
+  置信度: ${(dataItem.value.model_info.confidence_level * 100).toFixed(0)}%
+                `;
+            }
+        }
+        
+        // 如果有传感器信息，添加显示
+        if (dataItem.sensor_id !== undefined) {
+            detailText += `
+传感器ID: ${dataItem.sensor_id}
+序列号: ${dataItem.serial_number || '-'}
+传感器类型: ${dataItem.sensor_type || '-'}
+            `;
+        }
+        
+        detailText += `
+完整数据: ${JSON.stringify(dataItem.value, null, 2)}
+        `;
+        
+        showAlert(detailText, 'info', 15000);
         logSystem(`查看数据详情: ${id}`, 'info');
     }
 }

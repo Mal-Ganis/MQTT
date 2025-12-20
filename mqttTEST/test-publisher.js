@@ -41,66 +41,89 @@ client.on('error', (error) => {
     process.exit(1);
 });
 
+// 生成预测数据（send.json格式）
+function generateForecastData(sensorType, sensorId, baseValue) {
+    const now = new Date();
+    const forecasts = [];
+    const forecastCount = 5; // 每次生成5个预测点
+    
+    for (let i = 0; i < forecastCount; i++) {
+        const forecastTime = new Date(now.getTime() + (i + 1) * 60 * 60 * 1000); // 每小时一个预测点
+        const value = baseValue + (Math.random() - 0.5) * 2; // 基础值±1的随机变化
+        const uncertainty = value * 0.1; // 10%的不确定性
+        
+        forecasts.push({
+            timestamp: forecastTime.toISOString().slice(0, 19),
+            value: parseFloat(value.toFixed(1)),
+            lower_bound: parseFloat((value - uncertainty).toFixed(1)),
+            upper_bound: parseFloat((value + uncertainty).toFixed(1))
+        });
+    }
+    
+    return {
+        batch_id: `forecast_${now.toISOString().slice(0, 19).replace(/[:-]/g, '')}_SN${100000000 + sensorId}`,
+        generated_at: now.toISOString(),
+        sensor_id: sensorId,
+        serial_number: `SN${100000000 + sensorId}`,
+        sensor_type: sensorType,
+        forecasts: forecasts,
+        model_info: {
+            model_name: "prophet",
+            forecast_horizon_hours: 24,
+            confidence_level: 0.95
+        }
+    };
+}
+
 // 发送测试数据
 function sendTestData() {
     let messageCount = 0;
-    const maxMessages = 20; // 发送20条测试消息
+    const maxMessages = 10; // 发送10批预测数据
     
     const interval = setInterval(() => {
         if (messageCount >= maxMessages) {
             clearInterval(interval);
             console.log('\n✅ 测试数据发送完成！');
-            console.log(`📊 共发送 ${maxMessages} 条消息`);
+            console.log(`📊 共发送 ${maxMessages} 批预测数据`);
             client.end();
             process.exit(0);
         }
         
         messageCount++;
         
-        // 发送温度数据
-        const temperature = (20 + Math.random() * 15).toFixed(2);
-        client.publish('sensor/temperature', temperature, { qos: 0 }, (err) => {
+        // 发送温度预测数据（send.json格式）
+        const temperatureBase = 20 + Math.random() * 15;
+        const temperatureForecast = generateForecastData('Temperature', 1, temperatureBase);
+        client.publish('sensor/temperature', JSON.stringify(temperatureForecast), { qos: 0 }, (err) => {
             if (!err) {
-                console.log(`📤 [${messageCount}/${maxMessages}] sensor/temperature: ${temperature}℃`);
+                console.log(`📤 [${messageCount}/${maxMessages}] sensor/temperature: ${temperatureForecast.forecasts.length}条预测 (值: ${temperatureForecast.forecasts[0].value}℃)`);
             }
         });
         
-        // 每隔3条消息发送一次其他类型数据
+        // 每隔3批消息发送一次其他类型数据
         if (messageCount % 3 === 0) {
-            // 发送湿度数据
-            const humidity = (50 + Math.random() * 30).toFixed(2);
-            client.publish('sensor/humidity', humidity, { qos: 0 }, (err) => {
+            // 发送湿度预测数据
+            const humidityBase = 50 + Math.random() * 30;
+            const humidityForecast = generateForecastData('Humidity', 2, humidityBase);
+            client.publish('sensor/humidity', JSON.stringify(humidityForecast), { qos: 0 }, (err) => {
                 if (!err) {
-                    console.log(`📤 [${messageCount}] sensor/humidity: ${humidity}% RH`);
+                    console.log(`📤 [${messageCount}] sensor/humidity: ${humidityForecast.forecasts.length}条预测 (值: ${humidityForecast.forecasts[0].value}% RH)`);
                 }
             });
         }
         
         if (messageCount % 5 === 0) {
-            // 发送气压数据
-            const pressure = (980 + Math.random() * 40).toFixed(2);
-            client.publish('sensor/pressure', pressure, { qos: 0 }, (err) => {
+            // 发送气压预测数据
+            const pressureBase = 980 + Math.random() * 40;
+            const pressureForecast = generateForecastData('Pressure', 3, pressureBase);
+            client.publish('sensor/pressure', JSON.stringify(pressureForecast), { qos: 0 }, (err) => {
                 if (!err) {
-                    console.log(`📤 [${messageCount}] sensor/pressure: ${pressure} hPa`);
+                    console.log(`📤 [${messageCount}] sensor/pressure: ${pressureForecast.forecasts.length}条预测 (值: ${pressureForecast.forecasts[0].value} hPa)`);
                 }
             });
         }
         
-        if (messageCount % 7 === 0) {
-            // 发送位置数据（JSON格式）
-            const location = {
-                lat: 39.9042 + (Math.random() - 0.5) * 0.1,
-                lng: 116.4074 + (Math.random() - 0.5) * 0.1,
-                sensorId: `sensor_${Math.floor(Math.random() * 3) + 1}`
-            };
-            client.publish('sensor/location', JSON.stringify(location), { qos: 0 }, (err) => {
-                if (!err) {
-                    console.log(`📤 [${messageCount}] sensor/location: ${JSON.stringify(location)}`);
-                }
-            });
-        }
-        
-    }, 2000); // 每2秒发送一次
+    }, 3000); // 每3秒发送一批
 }
 
 // 处理进程退出

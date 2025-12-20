@@ -1,0 +1,26 @@
+{
+  "batch_id": "forecast_20251220_120000_SN123456789",
+  "generated_at": "2025-12-20T12:00:00Z",
+  "sensor_id": 1,
+  "serial_number": "SN123456789",
+  "sensor_type": "Temperature",
+  "forecasts": [
+    {
+      "timestamp": "2025-12-20T13:00:00",
+      "value": 25.5,
+      "lower_bound": 24.2,
+      "upper_bound": 26.8
+    },
+    {
+      "timestamp": "2025-12-20T14:00:00",
+      "value": 26.1,
+      "lower_bound": 24.8,
+      "upper_bound": 27.4
+    }
+  ],
+  "model_info": {
+    "model_name": "prophet",
+    "forecast_horizon_hours": 24,
+    "confidence_level": 0.95
+  }
+}
