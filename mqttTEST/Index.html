@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MQTT 数据接收端 - 物联网项目</title>
+    <!-- 引入样式 -->
+    <link rel="stylesheet" href="styles.css">
+    <!-- 引入图标库 - 使用多个备用CDN -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" 
+          id="fontawesome-link">
+    
+    <!-- 备用图标库加载检测和自动切换 -->
+    <script>
+        (function() {
+            const fontAwesomeCDNs = [
+                'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css',
+                'https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css',
+                'https://use.fontawesome.com/releases/v6.4.0/css/all.css',
+                'https://cdn.bootcdn.net/ajax/libs/font-awesome/6.4.0/css/all.min.css'
+            ];
+            
+            let currentCDNIndex = 0;
+            
+            function tryLoadFontAwesome(index) {
+                if (index >= fontAwesomeCDNs.length) {
+                    console.error('所有 Font Awesome CDN 都加载失败，图标可能无法显示');
+                    return;
+                }
+                
+                const link = document.getElementById('fontawesome-link');
+                if (link) {
+                    link.href = fontAwesomeCDNs[index];
+                    link.onerror = function() {
+                        console.warn(`Font Awesome CDN ${index + 1} 加载失败，尝试下一个...`);
+                        currentCDNIndex++;
+                        setTimeout(() => tryLoadFontAwesome(currentCDNIndex), 500);
+                    };
+                }
+            }
+            
+            // 检测 Font Awesome 是否加载成功
+            setTimeout(function() {
+                const testIcon = document.createElement('i');
+                testIcon.className = 'fas fa-check';
+                testIcon.style.position = 'absolute';
+                testIcon.style.visibility = 'hidden';
+                testIcon.style.fontSize = '1px';
+                document.body.appendChild(testIcon);
+                
+                // 检查图标是否渲染
+                const computedStyle = window.getComputedStyle(testIcon, ':before');
+                const content = computedStyle.getPropertyValue('content');
+                
+                if (!content || content === 'none' || content === '""' || content === "''") {
+                    console.warn('Font Awesome 可能未正确加载，尝试备用CDN...');
+                    currentCDNIndex = 1;
+                    tryLoadFontAwesome(currentCDNIndex);
+                } else {
+                    console.log('Font Awesome 加载成功');
+                }
+                
+                if (document.body.contains(testIcon)) {
+                    document.body.removeChild(testIcon);
+                }
+            }, 2000);
+        })();
+    </script>
+    <!-- 引入MQTT库 -->
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <!-- 引入图表库 - 使用多个备用CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" 
+            id="chartjs-script"
+            onerror="loadChartJsFallback()"></script>
+    
+    <!-- Chart.js 备用CDN加载 -->
+    <script>
+        window.chartJsCDNs = [
+            'https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js',
+            'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js',
+            'https://unpkg.com/chart.js@4.4.0/dist/chart.umd.min.js',
+            'https://cdn.bootcdn.net/ajax/libs/Chart.js/4.4.0/chart.umd.min.js'
+        ];
+        
+        window.chartJsCurrentIndex = 0;
+        
+        function loadChartJsFallback() {
+            window.chartJsCurrentIndex++;
+            
+            if (window.chartJsCurrentIndex >= window.chartJsCDNs.length) {
+                console.error('所有 Chart.js CDN 都加载失败');
+                // 创建一个占位符，避免后续代码报错
+                window.Chart = {
+                    version: 'failed',
+                    isLoaded: false
+                };
+                return;
+            }
+            
+            console.warn(`Chart.js CDN ${window.chartJsCurrentIndex} 加载失败，尝试下一个...`);
+            
+            const script = document.createElement('script');
+            script.src = window.chartJsCDNs[window.chartJsCurrentIndex];
+            script.id = 'chartjs-script';
+            script.onerror = loadChartJsFallback;
+            script.onload = function() {
+                console.log('Chart.js 从备用CDN加载成功');
+                // 触发检查
+                checkChartJsLoaded();
+            };
+            document.head.appendChild(script);
+        }
+        
+        function checkChartJsLoaded() {
+            if (typeof Chart !== 'undefined' && Chart.version) {
+                console.log('Chart.js 已加载，版本:', Chart.version);
+                window.ChartJsLoaded = true;
+            } else {
+                console.warn('Chart.js 可能未正确加载');
+            }
+        }
+        
+        // 初始检查
+        setTimeout(checkChartJsLoaded, 1000);
+    </script>
+    
+    <!-- 引入地图库（可选，用于显示位置） -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+</head>
+<body>
+    <!-- 导航栏 -->
+    <nav class="navbar">
+        <div class="nav-container">
+            <div class="nav-brand">
+                <i class="fas fa-satellite-dish"></i>
+                <span>物联网数据接收系统</span>
+            </div>
+            <div class="nav-info">
+                <span id="current-time">--:--:--</span>
+                <span id="data-count">数据: 0条</span>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container">
+        <!-- 左侧控制面板 -->
+        <div class="control-panel">
+            <!-- 连接状态 -->
+            <div class="card">
+                <div class="card-header">
+                    <i class="fas fa-plug"></i>
+                    <span>连接状态</span>
+                </div>
+                <div class="card-body">
+                    <div id="connection-status" class="status-indicator disconnected">
+                        <div class="status-light"></div>
+                        <div class="status-text">未连接</div>
+                    </div>
+                    <div class="connection-info">
+                        <div class="info-item">
+                            <label>Broker地址:</label>
+                            <div class="broker-input-group">
+                                <input type="text" id="broker-url" 
+                                       placeholder="ws://broker-address:port"
+                                       value="ws://localhost:8083/mqtt">
+                                <button class="icon-btn" onclick="testConnection()" title="测试连接">
+                                    <i class="fas fa-bolt"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="info-item">
+                            <label>客户端ID:</label>
+                            <input type="text" id="client-id" readonly>
+                        </div>
+                        <div class="button-group">
+                            <button id="connect-btn" class="btn btn-primary" onclick="connectToBroker()">
+                                <i class="fas fa-link"></i> 连接
+                            </button>
+                            <button id="disconnect-btn" class="btn btn-secondary" onclick="disconnectFromBroker()" disabled>
+                                <i class="fas fa-unlink"></i> 断开
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 主题订阅 -->
+            <div class="card">
+                <div class="card-header">
+                    <i class="fas fa-rss"></i>
+                    <span>主题订阅</span>
+                </div>
+                <div class="card-body">
+                    <div class="topic-control">
+                        <div class="input-group">
+                            <input type="text" id="topic-input" 
+                                   placeholder="输入主题，如: sensor/temperature"
+                                   value="sensor/temperature,sensor/humidity,sensor/pressure">
+                            <button id="subscribe-btn" class="btn btn-success" onclick="subscribeTopics()" disabled>
+                                <i class="fas fa-plus-circle"></i> 订阅
+                            </button>
+                        </div>
+                        <div class="quick-topics">
+                            <label>快速订阅:</label>
+                            <div class="topic-tags">
+                                <span class="topic-tag" onclick="addTopic('sensor/temperature')">温度</span>
+                                <span class="topic-tag" onclick="addTopic('sensor/humidity')">湿度</span>
+                                <span class="topic-tag" onclick="addTopic('sensor/pressure')">气压</span>
+                                <span class="topic-tag" onclick="addTopic('sensor/location')">位置</span>
+                                <!-- 移除通配符订阅，避免收到大量数据导致卡死 -->
+                                <!-- <span class="topic-tag" onclick="addTopic('sensor/#')">所有</span> -->
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="subscribed-topics">
+                        <h4>已订阅主题</h4>
+                        <div id="topic-list" class="topic-list">
+                            <!-- 已订阅主题将动态添加到这里 -->
+                            <div class="empty-topic">暂无订阅的主题</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 数据控制 -->
+            <div class="card">
+                <div class="card-header">
+                    <i class="fas fa-database"></i>
+                    <span>数据管理</span>
+                </div>
+                <div class="card-body">
+                    <div class="data-stats">
+                        <div class="stat-item">
+                            <div class="stat-label">接收总数</div>
+                            <div id="total-count" class="stat-value">0</div>
+                        </div>
+                        <div class="stat-item">
+                            <div class="stat-label">今日接收</div>
+                            <div id="today-count" class="stat-value">0</div>
+                        </div>
+                        <div class="stat-item">
+                            <div class="stat-label">存储状态</div>
+                            <div id="storage-status" class="stat-value">正常</div>
+                        </div>
+                    </div>
+                    
+                    <div class="data-actions">
+                        <button class="btn btn-info" onclick="exportData('json')">
+                            <i class="fas fa-file-export"></i> 导出JSON
+                        </button>
+                        <button class="btn btn-info" onclick="exportData('csv')">
+                            <i class="fas fa-file-csv"></i> 导出CSV
+                        </button>
+                        <button class="btn btn-warning" onclick="clearLocalData()">
+                            <i class="fas fa-trash"></i> 清空缓存
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 右侧主显示区 -->
+        <div class="main-display">
+            <!-- 实时数据显示 -->
+            <div class="card full-width">
+                <div class="card-header">
+                    <i class="fas fa-tachometer-alt"></i>
+                    <span>实时数据监控</span>
+                </div>
+                <div class="card-body">
+                    <div class="sensor-grid" id="sensor-grid">
+                        <!-- 传感器卡片将动态添加 -->
+                        <div class="sensor-card-placeholder">
+                            <i class="fas fa-thermometer-half fa-3x"></i>
+                            <p>等待数据...</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 图表显示 -->
+            <div class="card full-width">
+                <div class="card-header">
+                    <i class="fas fa-chart-line"></i>
+                    <span>数据趋势分析</span>
+                    <div class="chart-controls">
+                        <select id="chart-type" onchange="updateChartType()">
+                            <option value="line">折线图</option>
+                            <option value="bar">柱状图</option>
+                        </select>
+                        <select id="time-range" onchange="updateChartRange()">
+                            <option value="10">最近10分钟</option>
+                            <option value="30">最近30分钟</option>
+                            <option value="60">最近1小时</option>
+                            <option value="all">全部数据</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="chart-container">
+                        <canvas id="data-chart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 数据表格和地图 -->
+            <div class="row">
+                <!-- 数据表格 -->
+                <div class="col-6">
+                    <div class="card">
+                        <div class="card-header">
+                            <i class="fas fa-table"></i>
+                            <span>数据记录</span>
+                            <div class="table-controls">
+                                <input type="text" id="table-search" placeholder="搜索..." onkeyup="filterTable()">
+                                <select id="table-filter" onchange="filterTable()">
+                                    <option value="all">全部主题</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="card-body">
+                            <div class="table-container">
+                                <table id="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>时间</th>
+                                            <th>主题</th>
+                                            <th>数值</th>
+                                            <th>操作</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="table-body">
+                                        <!-- 数据行将动态添加 -->
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class="table-footer">
+                                <div class="pagination">
+                                    <button onclick="prevPage()"><i class="fas fa-chevron-left"></i></button>
+                                    <span id="page-info">第1页/共1页</span>
+                                    <button onclick="nextPage()"><i class="fas fa-chevron-right"></i></button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 位置显示（如果接收位置数据） -->
+                <div class="col-6">
+                    <div class="card">
+                        <div class="card-header">
+                            <i class="fas fa-map-marker-alt"></i>
+                            <span>传感器位置</span>
+                        </div>
+                        <div class="card-body">
+                            <div id="map-container">
+                                <div id="map" style="height: 300px; border-radius: 8px;"></div>
+                                <div class="map-info" id="map-info">
+                                    等待位置数据...
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 系统日志 -->
+            <div class="card full-width">
+                <div class="card-header">
+                    <i class="fas fa-clipboard-list"></i>
+                    <span>系统日志</span>
+                    <div class="log-controls">
+                        <button onclick="clearLogs()" class="btn btn-sm btn-secondary">
+                            <i class="fas fa-trash"></i> 清空日志
+                        </button>
+                        <button onclick="toggleLogPause()" class="btn btn-sm btn-secondary" id="pause-log-btn">
+                            <i class="fas fa-pause"></i> 暂停
+                        </button>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="log-container" id="log-container">
+                        <!-- 日志将动态添加 -->
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 底部状态栏 -->
+    <footer class="footer">
+        <div class="footer-content">
+            <div class="footer-left">
+                <span>物联网应用概论 - 期末项目</span>
+                <span class="separator">|</span>
+                <span>接收端系统</span>
+            </div>
+            <div class="footer-right">
+                <span id="system-status">系统运行正常</span>
+                <span class="separator">|</span>
+                <span id="last-update">最后更新: --:--:--</span>
+            </div>
+        </div>
+    </footer>
+
+    <!-- 引入配置文件 -->
+    <script type="module">
+        import { MQTT_CONFIG, CHART_CONFIG, STORAGE_CONFIG } from './config.js';
+        window.MQTT_CONFIG = MQTT_CONFIG;
+        window.CHART_CONFIG = CHART_CONFIG;
+        window.STORAGE_CONFIG = STORAGE_CONFIG;
+        
+        // 确保Chart.js已加载后再加载主逻辑
+        function loadSubscriber() {
+            // 检查Chart.js是否加载成功
+            if (typeof Chart === 'undefined' || (Chart.version && Chart.version === 'failed')) {
+                console.error('Chart.js 未加载，尝试等待...');
+                
+                // 再等待一段时间，可能还在加载中
+                let attempts = 0;
+                const maxAttempts = 10;
+                
+                const checkInterval = setInterval(() => {
+                    attempts++;
+                    
+                    if (typeof Chart !== 'undefined' && Chart.version && Chart.version !== 'failed') {
+                        clearInterval(checkInterval);
+                        console.log('Chart.js 加载成功，继续加载主程序');
+                        doLoadSubscriber();
+                    } else if (attempts >= maxAttempts) {
+                        clearInterval(checkInterval);
+                        console.warn('Chart.js 加载超时，但继续加载主程序（图表功能可能不可用）');
+                        // 即使Chart.js未加载，也继续加载主程序，只是图表功能不可用
+                        doLoadSubscriber();
+                    }
+                }, 500);
+                
+                return;
+            }
+            
+            doLoadSubscriber();
+        }
+        
+        function doLoadSubscriber() {
+            // 确保配置加载完成后再加载主逻辑
+            const subscriberScript = document.createElement('script');
+            subscriberScript.src = 'subscriber.js';
+            document.body.appendChild(subscriberScript);
+            
+            // 配置加载完成后初始化系统
+            subscriberScript.onload = function() {
+                if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', initializeSystem);
+                } else {
+                    initializeSystem();
+                }
+            };
+            
+            subscriberScript.onerror = function() {
+                console.error('subscriber.js 加载失败');
+                alert('主程序加载失败，请刷新页面重试');
+            };
+        }
+        
+        // 等待Chart.js加载完成
+        if (typeof Chart !== 'undefined' && Chart.version && Chart.version !== 'failed') {
+            loadSubscriber();
+        } else {
+            // 如果Chart.js还没加载，等待一下
+            setTimeout(() => {
+                loadSubscriber();
+            }, 1500);
+        }
+    </script>
+</body>
+</html>
